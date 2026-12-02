@@ -4,11 +4,42 @@ import {
   type NanoContext,
   type NanoInstance,
 } from '@skillsprint/contracts'
-import { StrictMode } from 'react'
+import { css as baseCss } from 'goober'
+import { StrictMode, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
+import { createPlanApi } from './api'
+import { LearningPlanApp } from './App'
+import { CssContext, type CssFunction } from './styles'
 
 export const contractVersion = 1 as const
+
+function StyleScope({ children }: { children: ReactNode }) {
+  const targetRef = useRef<HTMLDivElement>(null)
+  const [scopedCss, setScopedCss] = useState<CssFunction | null>(null)
+
+  useLayoutEffect(() => {
+    const target = targetRef.current
+    if (!target) return
+    setScopedCss(() => baseCss.bind({ target }))
+    return () => target.replaceChildren()
+  }, [])
+
+  return (
+    <>
+      <div
+        ref={targetRef}
+        aria-hidden="true"
+        data-skillsprint-learning-plan-styles
+        hidden
+      />
+      {scopedCss && (
+        <CssContext.Provider value={scopedCss}>{children}</CssContext.Provider>
+      )}
+    </>
+  )
+}
 
 export function mount(
   element: HTMLElement,
@@ -38,11 +69,12 @@ export function mount(
     flushSync(() => {
       mountedRoot.render(
         <StrictMode>
-          <main>
-            <p>План подготовки</p>
-            <h1>SkillSprint Learning Plan</h1>
-            <p>Модуль подключён. Здесь появится твой маршрут к цели.</p>
-          </main>
+          <StyleScope>
+            <LearningPlanApp
+              api={createPlanApi(context.apiBaseUrl)}
+              user={context.user}
+            />
+          </StyleScope>
         </StrictMode>,
       )
     })

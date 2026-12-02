@@ -5,11 +5,12 @@ import {
   type NanoContext,
 } from '@skillsprint/contracts'
 import { act } from 'react'
+import { demoApiBaseUrl } from '../src/api'
 import * as learningPlan from '../src/index'
 
 const context: NanoContext = {
   basePath: '/skillsprint/plan',
-  apiBaseUrl: '/api/go',
+  apiBaseUrl: demoApiBaseUrl,
   user: { id: '42', displayName: 'Demo' },
   navigate() {},
 }
@@ -20,17 +21,21 @@ test('exports contract v1 and cleans up independent instances', async () => {
   const sibling = document.createElement('span')
   host.append(sibling)
 
-  const [first, second] = await act(() => [
-    learningPlan.mount(host, context),
-    learningPlan.mount(host, context),
-  ])
+  const [first, second] = await act(async () => {
+    const instances = [
+      learningPlan.mount(host, context),
+      learningPlan.mount(host, context),
+    ]
+    await Promise.resolve()
+    return instances
+  })
   assertNanoInstance(first)
   assertNanoInstance(second)
   const [firstScope, secondScope] = host.querySelectorAll(
     '[data-skillsprint-learning-plan]',
   )
-  expect(firstScope?.textContent).toContain('SkillSprint Learning Plan')
-  expect(secondScope?.textContent).toContain('SkillSprint Learning Plan')
+  expect(firstScope?.querySelector('h1')?.textContent).toBe('План подготовки')
+  expect(secondScope?.querySelector('h1')?.textContent).toBe('План подготовки')
 
   act(() => {
     first.unmount()
@@ -38,7 +43,7 @@ test('exports contract v1 and cleans up independent instances', async () => {
   })
   expect(firstScope?.childElementCount).toBe(0)
   expect(Array.from(host.children)).toEqual([sibling, secondScope])
-  expect(secondScope?.textContent).toContain('SkillSprint Learning Plan')
+  expect(secondScope?.querySelector('h1')?.textContent).toBe('План подготовки')
 
   act(() => {
     second.unmount()

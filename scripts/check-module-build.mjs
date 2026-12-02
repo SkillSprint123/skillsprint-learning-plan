@@ -26,7 +26,7 @@ try {
     navigate() {},
   })
   assertNanoInstance(instance)
-  assert.match(container.textContent, /SkillSprint Learning Plan/)
+  assert.equal(container.querySelector('h1')?.textContent, 'План подготовки')
   await instance.unmount()
   assert.equal(container.childElementCount, 0)
   console.log(

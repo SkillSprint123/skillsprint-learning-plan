@@ -8,7 +8,7 @@ if (!container) {
 
 mount(container, {
   basePath: '/',
-  apiBaseUrl: '/api',
+  apiBaseUrl: 'demo://learning-plan',
   user: null,
   navigate: (path) => window.location.assign(path),
 })

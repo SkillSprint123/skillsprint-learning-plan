@@ -9,7 +9,7 @@ test('mounts Learning Plan from the standalone entry', async () => {
   })
 
   expect(
-    document.querySelector('#root > [data-skillsprint-learning-plan]')
+    document.querySelector('#root > [data-skillsprint-learning-plan] h1')
       ?.textContent,
-  ).toContain('SkillSprint Learning Plan')
+  ).toBe('План подготовки')
 })
