@@ -4,6 +4,7 @@ import { defineConfig } from 'vite'
 const port = 5176
 
 export default defineConfig({
+  base: './',
   plugins: [react()],
   server: {
     port,

@@ -6,10 +6,15 @@ import { JSDOM, ResourceLoader } from 'jsdom'
 
 const require = createRequire(import.meta.url)
 const entry = new URL('../dist/index.js', import.meta.url)
+const standaloneHtml = await readFile(
+  new URL('../dist/index.html', import.meta.url),
+  'utf8',
+)
 const scripts = {
   '/system.js': await readFile(require.resolve('systemjs/dist/system.min.js')),
   '/index.js': await readFile(entry),
 }
+assert.match(standaloneHtml, /src="\.\/assets\//)
 const origin = 'http://skillsprint.test'
 
 class BuildResources extends ResourceLoader {
