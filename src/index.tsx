@@ -15,6 +15,44 @@ import { CssContext, type CssFunction } from './styles'
 
 export const contractVersion = 1 as const
 
+let standaloneInstance: NanoInstance | undefined
+
+function mountStandalone(
+  element: HTMLElement,
+  navigate: NanoContext['navigate'],
+): NanoInstance {
+  return mountLearningPlan(element, {
+    basePath: element.ownerDocument.location.pathname,
+    apiBaseUrl: '/api',
+    user: null,
+    navigate,
+  })
+}
+
+export default { default: mountStandalone }
+
+type FireAppMount = [
+  app: typeof mountStandalone,
+  element: HTMLElement,
+  navigation: { push: NanoContext['navigate'] },
+]
+
+export function mount(...args: FireAppMount): void
+export function mount(element: HTMLElement, context: NanoContext): NanoInstance
+export function mount(...args: [HTMLElement, NanoContext] | FireAppMount) {
+  if (args.length === 2) return mountLearningPlan(...args)
+
+  const [app, element, { push }] = args
+  void unmount()
+  standaloneInstance = app(element, push)
+}
+
+export function unmount() {
+  const instance = standaloneInstance
+  standaloneInstance = undefined
+  return instance?.unmount()
+}
+
 function StyleScope({ children }: { children: ReactNode }) {
   const targetRef = useRef<HTMLDivElement>(null)
   const [scopedCss, setScopedCss] = useState<CssFunction | null>(null)
@@ -41,7 +79,7 @@ function StyleScope({ children }: { children: ReactNode }) {
   )
 }
 
-export function mount(
+function mountLearningPlan(
   element: HTMLElement,
   context: NanoContext,
 ): NanoInstance {

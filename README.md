@@ -1,8 +1,9 @@
 # SkillSprint · План подготовки
 
-Nano-модуль для настройки цели подготовки к собеседованию и отслеживания
-учебных задач. Реализован на React и TypeScript; подключается к оболочке
-SkillSprint по контракту nano v1. Интерфейс использует светлую палитру Interview:
+Модуль для настройки цели подготовки к собеседованию и отслеживания учебных
+задач. Реализован на React и TypeScript; подключается к оболочке SkillSprint по
+контракту nano v1 и поддерживает Fire.app mount-интерфейс. Автономная Vite-страница
+работает отдельно в демо-режиме. Интерфейс использует светлую палитру Interview:
 серо-голубой фон, белые карточки, голубой блок цели и синие акценты.
 
 ## Возможности
@@ -34,6 +35,9 @@ npm.cmd run dev
 Это полноценный интерактивный просмотр интерфейса, но не полноценная работа с
 аккаунтом или серверной базой. Плашки о демо-режиме в интерфейсе намеренно нет;
 режим явно описан здесь.
+
+Для этой страницы открывай адрес Vite preview без `/index.js`. Файл `dist/index.js`
+— это JavaScript-модуль для загрузчика, а не самостоятельная HTML-страница.
 
 ## Полноценный запуск через SkillSprint
 
@@ -131,9 +135,13 @@ endpoint, проверку входа, обработку ошибок, безо
 ```powershell
 npm.cmd run check          # формат, ESLint, TypeScript, тесты и покрытие
 npm.cmd run build          # автономная сборка и SystemJS-модуль
-npm.cmd run check:module   # SystemJS load/mount/unmount smoke test
+npm.cmd run check:module   # SystemJS smoke test: nano v1 и Fire.app mount/unmount
 npm.cmd run verify         # все проверки и production-сборка
 ```
+
+`dist/index.html` запускает автономный демо-режим. `dist/index.js` экспортирует
+nano v1 (`mount(element, context)`) и Fire.app-совместимый адаптер
+(`default.default`, `mount(component, element, { push })`, `unmount()`).
 
 ## Технологии и границы модуля
 
