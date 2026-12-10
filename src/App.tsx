@@ -65,6 +65,10 @@ function tomorrow(): string {
   return localDate(date)
 }
 
+function dispatchProgressUpdated() {
+  window.dispatchEvent(new Event('skillsprint:progress'))
+}
+
 function dateLabel(value: string): string {
   return new Intl.DateTimeFormat('ru-RU', {
     day: 'numeric',
@@ -477,7 +481,15 @@ export function LearningPlanApp({ api, user }: LearningPlanProps) {
       } catch (error) {
         if (signal?.aborted) return
         if (isNotFoundError(error)) {
-          setState({ status: 'setup' })
+          if (api.isDemo) {
+            setState({ status: 'setup' })
+          } else {
+            setState({
+              status: 'failed',
+              message:
+                'Не удалось загрузить план: маршрут GET /plan не найден. Проверь режим API и адрес backend.',
+            })
+          }
           return
         }
         setState({ status: 'failed', message: getErrorMessage(error) })
@@ -497,6 +509,7 @@ export function LearningPlanApp({ api, user }: LearningPlanProps) {
       setSavingGoal(true)
       try {
         await api.saveGoal(goal)
+        dispatchProgressUpdated()
         const plan = await api.getPlan()
         if (!plan.goal) throw new Error('Сохранённая цель не найдена в плане.')
         setState({ status: 'ready', plan })
@@ -515,6 +528,7 @@ export function LearningPlanApp({ api, user }: LearningPlanProps) {
       setPendingTaskIds((current) => new Set(current).add(task.id))
       try {
         const updatedTask = await api.setTaskCompleted(task.id, !task.completed)
+        dispatchProgressUpdated()
         setState((current) =>
           current.status === 'ready'
             ? { status: 'ready', plan: updatePlan(current.plan, updatedTask) }
@@ -559,7 +573,7 @@ export function LearningPlanApp({ api, user }: LearningPlanProps) {
   const firstName = user?.displayName.trim().split(/\s+/)[0]
 
   return (
-    <main className={styles.root}>
+    <div className={styles.root}>
       <div className={styles.container}>
         <header className={styles.header}>
           <div>
@@ -844,6 +858,6 @@ export function LearningPlanApp({ api, user }: LearningPlanProps) {
           </>
         )}
       </div>
-    </main>
+    </div>
   )
 }

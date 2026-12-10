@@ -77,6 +77,18 @@ function makePlan(): Plan {
   })
 }
 
+function makeEmptyPlan(): Plan {
+  return planSchema.parse({
+    goal: null,
+    topics: [],
+    tasks: [],
+    today: [],
+    total_tasks: 0,
+    completed_tasks: 0,
+    progress_percent: 0,
+  })
+}
+
 function createApi(plan: Plan, isDemo = false): PlanApi {
   const getPlan = jest.fn(async (): Promise<Plan> => plan)
   const goal = plan.goal
@@ -127,6 +139,8 @@ test('renders a loaded plan and updates progress after completing a task', async
   const plan = makePlan()
   const api = createApi(plan, true)
   const rendered = await renderApp(api)
+  const progressListener = jest.fn()
+  window.addEventListener('skillsprint:progress', progressListener)
 
   try {
     expect(rendered.host.textContent).toContain('Твой маршрут к цели')
@@ -145,19 +159,19 @@ test('renders a loaded plan and updates progress after completing a task', async
     })
 
     expect(api.setTaskCompleted).toHaveBeenCalledWith(1, true)
+    expect(progressListener).toHaveBeenCalledTimes(1)
     expect(rendered.host.textContent).toContain('Выполнено 1 из 2 задач')
     expect(rendered.host.textContent).toContain('50%')
   } finally {
+    window.removeEventListener('skillsprint:progress', progressListener)
     rendered.cleanup()
   }
 })
 
-test('shows goal setup when the backend reports that no plan exists', async () => {
+test('shows goal setup when the backend returns a plan without a goal', async () => {
   const plan = makePlan()
   const api = createApi(plan)
-  api.getPlan = jest.fn(async () => {
-    throw new ApiError(404, 'План не найден.')
-  })
+  api.getPlan = jest.fn(async () => makeEmptyPlan())
   const rendered = await renderApp(api)
 
   try {
@@ -185,14 +199,48 @@ test('shows goal setup when the backend reports that no plan exists', async () =
   }
 })
 
+test('shows goal setup when the demo API reports that no plan exists', async () => {
+  const api = createApi(makePlan(), true)
+  api.getPlan = jest.fn(async () => {
+    throw new ApiError(404, 'План ещё не создан.')
+  })
+  const rendered = await renderApp(api)
+
+  try {
+    expect(rendered.host.querySelector('#goal-role')).not.toBeNull()
+    expect(rendered.host.querySelector('[role="alert"]')).toBeNull()
+  } finally {
+    rendered.cleanup()
+  }
+})
+
+test('shows a configuration error when the server has no plan route', async () => {
+  const api = createApi(makePlan())
+  api.getPlan = jest.fn(async () => {
+    throw new ApiError(404, 'Route not found')
+  })
+  const rendered = await renderApp(api)
+
+  try {
+    expect(rendered.host.querySelector('#goal-role')).toBeNull()
+    expect(
+      rendered.host.querySelector('[role="alert"]')?.textContent,
+    ).toContain('маршрут GET /plan не найден')
+  } finally {
+    rendered.cleanup()
+  }
+})
+
 test('saves a valid goal and returns to the generated plan', async () => {
   const plan = makePlan()
   const api = createApi(plan)
   const getPlan = jest.fn<PlanApi['getPlan']>()
-  getPlan.mockRejectedValueOnce(new ApiError(404, 'План не найден.'))
+  getPlan.mockResolvedValueOnce(makeEmptyPlan())
   getPlan.mockResolvedValueOnce(plan)
   api.getPlan = getPlan
   const rendered = await renderApp(api)
+  const progressListener = jest.fn()
+  window.addEventListener('skillsprint:progress', progressListener)
 
   try {
     const dateInput =
@@ -223,10 +271,84 @@ test('saves a valid goal and returns to the generated plan', async () => {
       interview_date: addDays(5),
       daily_minutes: 60,
     })
+    expect(progressListener).toHaveBeenCalledTimes(1)
     expect(rendered.host.querySelector('h1')?.textContent).toBe(
       'План подготовки',
     )
   } finally {
+    window.removeEventListener('skillsprint:progress', progressListener)
+    rendered.cleanup()
+  }
+})
+
+test('does not dispatch progress when saving a goal fails', async () => {
+  const plan = makePlan()
+  const api = createApi(plan)
+  api.getPlan = jest.fn(async () => makeEmptyPlan())
+  api.saveGoal = jest.fn(async () => {
+    throw new Error('offline')
+  })
+  const rendered = await renderApp(api)
+  const progressListener = jest.fn()
+  window.addEventListener('skillsprint:progress', progressListener)
+
+  try {
+    const dateInput =
+      rendered.host.querySelector<HTMLInputElement>('#interview-date')
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )?.set
+    if (!dateInput || !setValue)
+      throw new Error('Interview date input missing.')
+
+    await act(async () => {
+      setValue.call(dateInput, addDays(5))
+      dateInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      rendered.host
+        .querySelector('form')
+        ?.dispatchEvent(
+          new Event('submit', { bubbles: true, cancelable: true }),
+        )
+    })
+
+    expect(progressListener).not.toHaveBeenCalled()
+    expect(rendered.host.querySelector('[role="alert"]')?.textContent).toBe(
+      'offline',
+    )
+  } finally {
+    window.removeEventListener('skillsprint:progress', progressListener)
+    rendered.cleanup()
+  }
+})
+
+test('does not dispatch progress when completing a task fails', async () => {
+  const plan = makePlan()
+  const api = createApi(plan, true)
+  api.setTaskCompleted = jest.fn(async () => {
+    throw new Error('offline')
+  })
+  const rendered = await renderApp(api)
+  const progressListener = jest.fn()
+  window.addEventListener('skillsprint:progress', progressListener)
+
+  try {
+    const taskButton = rendered.host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Отметить выполненной: Повторить замыкания"]',
+    )
+    expect(taskButton).not.toBeNull()
+    await act(async () => {
+      taskButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    expect(progressListener).not.toHaveBeenCalled()
+    expect(rendered.host.querySelector('[role="alert"]')?.textContent).toBe(
+      'offline',
+    )
+  } finally {
+    window.removeEventListener('skillsprint:progress', progressListener)
     rendered.cleanup()
   }
 })

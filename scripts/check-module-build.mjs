@@ -7,11 +7,14 @@ const entry = new URL('../dist/index.js', import.meta.url)
 const loader = new URL(import.meta.resolve('systemjs/dist/system.min.js'))
 assert.match(await readFile(entry, 'utf8'), /^System\.register\(/)
 
-const dom = new JSDOM('<div id="learning-plan"></div>', {
-  url: entry.href,
-  resources: 'usable',
-  runScripts: 'dangerously',
-})
+const dom = new JSDOM(
+  '<main id="skillsprint-content"><div id="learning-plan"></div></main>',
+  {
+    url: entry.href,
+    resources: 'usable',
+    runScripts: 'dangerously',
+  },
+)
 
 try {
   const { window } = dom
@@ -27,6 +30,8 @@ try {
   })
   assertNanoInstance(instance)
   assert.equal(container.querySelector('h1')?.textContent, 'План подготовки')
+  assert.equal(container.querySelector('main'), null)
+  assert.equal(window.document.querySelectorAll('main').length, 1)
   await instance.unmount()
   assert.equal(container.childElementCount, 0)
   console.log(
