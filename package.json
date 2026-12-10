@@ -10,7 +10,8 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "build": "npm run typecheck && vite build && vite build --config vite.module.config.ts && node scripts/convert-to-systemjs.mjs",
+    "build": "npm run build:prod",
+    "build:prod": "npm run typecheck && vite build && vite build --config vite.module.config.ts && node scripts/convert-to-systemjs.mjs",
     "preview": "vite preview",
     "format": "prettier . --write",
     "format:check": "prettier . --check",
