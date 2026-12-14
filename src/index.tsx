@@ -12,6 +12,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { createPlanApi } from './api'
 import { LearningPlanApp } from './App'
 import { CssContext, type CssFunction } from './styles'
+import type { PracticeLaunch } from './types'
 
 export const contractVersion = 1 as const
 
@@ -85,6 +86,17 @@ function mountLearningPlan(
 ): NanoInstance {
   nanoElementSchema.parse(element)
   assertNanoContext(context)
+  const planPath = context.basePath.replace(/\/+$/, '')
+  const openTrainer = planPath.endsWith('/plan')
+    ? ({ topic, difficulty, sessionId }: PracticeLaunch) => {
+        const search = new URLSearchParams({ topic })
+        if (difficulty) search.set('difficulty', difficulty)
+        if (sessionId !== undefined) search.set('session', String(sessionId))
+        context.navigate(
+          `${planPath.slice(0, -'/plan'.length)}/trainer?${search}`,
+        )
+      }
+    : undefined
 
   const scope = element.ownerDocument.createElement('div')
   scope.dataset.skillsprintLearningPlan = ''
@@ -111,6 +123,7 @@ function mountLearningPlan(
             <LearningPlanApp
               api={createPlanApi(context.apiBaseUrl)}
               user={context.user}
+              openTrainer={openTrainer}
             />
           </StyleScope>
         </StrictMode>,

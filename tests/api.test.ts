@@ -86,7 +86,7 @@ test('API errors are classified for the empty state and authorization feedback',
   )
 })
 
-test('HTTP client uses the existing plan, goal, and task routes', async () => {
+test('HTTP client uses the existing plan, goal, task, and generated practice routes', async () => {
   const plan = planSchema.parse({
     goal: {
       ...goal,
@@ -121,6 +121,7 @@ test('HTTP client uses the existing plan, goal, and task routes', async () => {
       },
     },
     { status: 200, data: task },
+    { status: 201, data: { id: 21 } },
   ]
   const requests: AxiosRequestConfig[] = []
   const http = axios.create({
@@ -144,6 +145,10 @@ test('HTTP client uses the existing plan, goal, and task routes', async () => {
     await api.getPlan()
     await api.saveGoal(goal)
     await api.setTaskCompleted(1, true)
+    const { signal } = new AbortController()
+    await expect(
+      api.startPractice?.({ topic: 'Go', difficulty: 'middle' }, signal),
+    ).resolves.toEqual({ id: 21 })
 
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -156,8 +161,15 @@ test('HTTP client uses the existing plan, goal, and task routes', async () => {
       ['get', '/plan'],
       ['put', '/goal'],
       ['patch', '/plan/tasks/1'],
+      ['post', '/practice-sessions'],
     ])
     expect(JSON.parse(String(requests[2]?.data))).toEqual({ completed: true })
+    expect(JSON.parse(String(requests[3]?.data))).toEqual({
+      mode: 'generated',
+      topic: 'Go',
+      difficulty: 'middle',
+    })
+    expect(requests[3]?.signal).toBe(signal)
   } finally {
     create.mockRestore()
   }

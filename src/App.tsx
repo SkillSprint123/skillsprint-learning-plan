@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { FormEvent } from 'react'
-import { getErrorMessage, isNotFoundError } from './errors'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+import { ApiError, getErrorMessage, isNotFoundError } from './errors'
 import { goalInputSchema } from './schemas'
 import type { GoalInput, LearningPlanProps, Plan, PlanTask } from './types'
 import { createLearningPlanStyles, useCss } from './styles'
 
 type LoadState =
   | { status: 'loading' }
-  | { status: 'setup' }
+  | { status: 'setup'; plan?: Plan }
   | { status: 'failed'; message: string }
   | { status: 'ready'; plan: Plan }
 
@@ -375,11 +375,13 @@ function TaskRow({
   pending,
   onToggle,
   styles,
+  practiceAction,
 }: {
   task: PlanTask
   pending: boolean
   onToggle(task: PlanTask): void
   styles: ReturnType<typeof createLearningPlanStyles>
+  practiceAction?: ReactNode
 }) {
   const action = task.completed
     ? 'Отметить невыполненной'
@@ -431,6 +433,7 @@ function TaskRow({
       <span className={styles.taskTime}>
         {minutesLabel(task.estimated_minutes)}
       </span>
+      {practiceAction}
     </div>
   )
 }
@@ -450,7 +453,7 @@ function LoadingPanel({
   )
 }
 
-export function LearningPlanApp({ api, user }: LearningPlanProps) {
+export function LearningPlanApp({ api, user, openTrainer }: LearningPlanProps) {
   const css = useCss()
   const styles = useMemo(() => createLearningPlanStyles(css), [css])
   const [state, setState] = useState<LoadState>({ status: 'loading' })
@@ -460,6 +463,8 @@ export function LearningPlanApp({ api, user }: LearningPlanProps) {
     () => new Set(),
   )
   const [taskError, setTaskError] = useState('')
+  const [practicingTaskId, setPracticingTaskId] = useState<number>()
+  const practiceRequest = useRef<AbortController | null>(null)
   const [openTopic, setOpenTopic] = useState<string | null>(null)
 
   const loadPlan = useCallback(
@@ -468,7 +473,8 @@ export function LearningPlanApp({ api, user }: LearningPlanProps) {
         const plan = await api.getPlan(signal)
         if (signal?.aborted) return
         if (!plan.goal) {
-          setState({ status: 'setup' })
+          setState({ status: 'setup', plan })
+          setTaskError('')
           return
         }
         setState({ status: 'ready', plan })
@@ -504,6 +510,8 @@ export function LearningPlanApp({ api, user }: LearningPlanProps) {
     return () => controller.abort()
   }, [loadPlan])
 
+  useEffect(() => () => practiceRequest.current?.abort(), [api])
+
   const saveGoal = useCallback(
     async (goal: GoalInput) => {
       setSavingGoal(true)
@@ -530,8 +538,9 @@ export function LearningPlanApp({ api, user }: LearningPlanProps) {
         const updatedTask = await api.setTaskCompleted(task.id, !task.completed)
         dispatchProgressUpdated()
         setState((current) =>
-          current.status === 'ready'
-            ? { status: 'ready', plan: updatePlan(current.plan, updatedTask) }
+          (current.status === 'ready' || current.status === 'setup') &&
+          current.plan
+            ? { ...current, plan: updatePlan(current.plan, updatedTask) }
             : current,
         )
       } catch (error) {
@@ -548,6 +557,8 @@ export function LearningPlanApp({ api, user }: LearningPlanProps) {
   )
 
   const plan = state.status === 'ready' ? state.plan : null
+  const savedTasks = state.status === 'setup' ? state.plan?.tasks : undefined
+  const savedTasksTitle = useId()
   const lastScheduledDate = plan?.tasks.reduce(
     (latest, task) =>
       task.scheduled_date > latest ? task.scheduled_date : latest,
@@ -572,6 +583,67 @@ export function LearningPlanApp({ api, user }: LearningPlanProps) {
   const shouldShowForm = state.status === 'setup' || (plan !== null && editing)
   const firstName = user?.displayName.trim().split(/\s+/)[0]
 
+  async function trainTopic(task: PlanTask) {
+    if (!openTrainer || !api.startPractice || practiceRequest.current) return
+    const topic = task.topic
+    const difficulty = plan?.goal?.current_level
+    if (!difficulty) {
+      openTrainer({ topic })
+      return
+    }
+
+    const controller = new AbortController()
+    practiceRequest.current = controller
+    setTaskError('')
+    setPracticingTaskId(task.id)
+    try {
+      const { id } = await api.startPractice(
+        { topic, difficulty },
+        controller.signal,
+      )
+      if (!controller.signal.aborted)
+        openTrainer({ topic, difficulty, sessionId: id })
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setTaskError(
+          error instanceof ApiError && error.status === 503
+            ? 'AI не смог подготовить вопросы. Попробуй запустить тренажёр ещё раз.'
+            : getErrorMessage(error),
+        )
+      }
+    } finally {
+      if (practiceRequest.current === controller) practiceRequest.current = null
+      if (!controller.signal.aborted) setPracticingTaskId(undefined)
+    }
+  }
+
+  function renderTask(task: PlanTask) {
+    const launching = practicingTaskId === task.id
+    return (
+      <TaskRow
+        key={task.id}
+        onToggle={(value) => void toggleTask(value)}
+        pending={pendingTaskIds.has(task.id)}
+        styles={styles}
+        task={task}
+        practiceAction={
+          task.from_review && openTrainer && api.startPractice ? (
+            <button
+              type="button"
+              className={styles.taskPractice}
+              aria-label={`Запустить тренажёр по теме «${task.topic}»`}
+              aria-busy={launching}
+              disabled={practicingTaskId !== undefined}
+              onClick={() => void trainTopic(task)}
+            >
+              {launching ? 'Генерируем вопросы…' : 'Запустить тренажёр'}
+            </button>
+          ) : undefined
+        }
+      />
+    )
+  }
+
   return (
     <div className={styles.root}>
       <div className={styles.container}>
@@ -595,6 +667,22 @@ export function LearningPlanApp({ api, user }: LearningPlanProps) {
             </button>
           )}
         </header>
+
+        {savedTasks && savedTasks.length > 0 && (
+          <section className={styles.panel} aria-labelledby={savedTasksTitle}>
+            <div className={styles.panelHeader}>
+              <h2 className={styles.panelTitle} id={savedTasksTitle}>
+                Темы на повторение
+              </h2>
+            </div>
+            {taskError && (
+              <p className={styles.notice} role="alert">
+                {taskError}
+              </p>
+            )}
+            <div className={styles.taskList}>{savedTasks.map(renderTask)}</div>
+          </section>
+        )}
 
         {shouldShowForm && (
           <GoalForm
@@ -777,15 +865,7 @@ export function LearningPlanApp({ api, user }: LearningPlanProps) {
                             </span>
                           </summary>
                           <div className={styles.topicTasks}>
-                            {topicTasks.map((task) => (
-                              <TaskRow
-                                key={task.id}
-                                onToggle={(value) => void toggleTask(value)}
-                                pending={pendingTaskIds.has(task.id)}
-                                styles={styles}
-                                task={task}
-                              />
-                            ))}
+                            {topicTasks.map(renderTask)}
                           </div>
                         </details>
                       )
@@ -823,15 +903,7 @@ export function LearningPlanApp({ api, user }: LearningPlanProps) {
                 {plan.today.length > 0 ? (
                   <>
                     <div className={styles.taskList}>
-                      {plan.today.map((task) => (
-                        <TaskRow
-                          key={task.id}
-                          onToggle={(value) => void toggleTask(value)}
-                          pending={pendingTaskIds.has(task.id)}
-                          styles={styles}
-                          task={task}
-                        />
-                      ))}
+                      {plan.today.map(renderTask)}
                     </div>
                     <a className={styles.todayFooter} href="#topics-title">
                       Все темы <span aria-hidden="true">→</span>

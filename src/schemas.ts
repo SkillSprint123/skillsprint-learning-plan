@@ -42,6 +42,11 @@ export const planTaskSchema = z.object({
   scheduled_date: z.string().date(),
   completed: z.boolean(),
   completed_at: z.string().nullable(),
+  from_review: z.boolean().optional(),
+})
+
+export const launchedPracticeSchema = z.object({
+  id: z.number().int().positive().safe(),
 })
 
 export const planTopicSchema = z.object({

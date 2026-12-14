@@ -1,7 +1,12 @@
 import axios from 'axios'
 import { ApiError } from './errors'
 import { createDemoApi } from './demo-api'
-import { goalSchema, planSchema, planTaskSchema } from './schemas'
+import {
+  goalSchema,
+  launchedPracticeSchema,
+  planSchema,
+  planTaskSchema,
+} from './schemas'
 import type { PlanApi } from './types'
 
 export const demoApiBaseUrl = 'demo://learning-plan'
@@ -29,7 +34,7 @@ export function createPlanApi(apiBaseUrl: string): PlanApi {
     path: string,
     schema: { parse(value: unknown): T },
     options: {
-      method: 'get' | 'put' | 'patch'
+      method: 'get' | 'post' | 'put' | 'patch'
       data?: unknown
       signal?: AbortSignal
     },
@@ -60,6 +65,12 @@ export function createPlanApi(apiBaseUrl: string): PlanApi {
       request(`/plan/tasks/${id}`, planTaskSchema, {
         method: 'patch',
         data: { completed },
+      }),
+    startPractice: (settings, signal) =>
+      request('/practice-sessions', launchedPracticeSchema, {
+        method: 'post',
+        data: { mode: 'generated', ...settings },
+        signal,
       }),
   }
 }
