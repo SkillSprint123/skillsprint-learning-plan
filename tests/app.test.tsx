@@ -119,27 +119,71 @@ async function renderApp(
   document.body.append(host, styleTarget)
   const root = createRoot(host)
 
-  await act(async () => {
-    root.render(
+  function render(nextApi: PlanApi) {
+    return (
       <CssContext.Provider value={css.bind({ target: styleTarget })}>
         <LearningPlanApp
-          api={api}
+          api={nextApi}
           user={{ id: '7', displayName: 'Аня' }}
           openTrainer={openTrainer}
         />
-      </CssContext.Provider>,
+      </CssContext.Provider>
     )
+  }
+
+  await act(async () => {
+    root.render(render(api))
   })
 
+  let cleaned = false
   return {
     host,
+    async rerender(nextApi: PlanApi) {
+      await act(async () => root.render(render(nextApi)))
+    },
     cleanup() {
+      if (cleaned) return
+      cleaned = true
       act(() => root.unmount())
       host.remove()
       styleTarget.replaceChildren()
       styleTarget.remove()
     },
   }
+}
+
+async function setInputValue(input: HTMLInputElement, value: string) {
+  const setValue = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )?.set
+  if (!setValue) throw new Error('Input value setter is unavailable.')
+
+  await act(async () => {
+    setValue.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+async function setSelectValue(select: HTMLSelectElement, value: string) {
+  const setValue = Object.getOwnPropertyDescriptor(
+    HTMLSelectElement.prototype,
+    'value',
+  )?.set
+  if (!setValue) throw new Error('Select value setter is unavailable.')
+
+  await act(async () => {
+    setValue.call(select, value)
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+}
+
+async function submitGoal(host: HTMLElement) {
+  await act(async () => {
+    host
+      .querySelector('form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
 }
 
 test('renders a loaded plan and updates progress after completing a task', async () => {
@@ -271,6 +315,7 @@ test('starts a saved topic with the current level and opens the generated sessio
       expect.any(AbortSignal),
     )
     expect(buttons[0].textContent).toBe('Генерируем вопросы…')
+    expect(buttons[0].disabled).toBe(true)
     expect(openTrainer).not.toHaveBeenCalled()
     await act(async () => resolve({ id: 21 }))
     expect(openTrainer).toHaveBeenCalledWith({
@@ -278,6 +323,42 @@ test('starts a saved topic with the current level and opens the generated sessio
       difficulty: 'middle',
       sessionId: 21,
     })
+  } finally {
+    rendered.cleanup()
+  }
+})
+
+test('does not replace the current plan when an aborted request resolves late', async () => {
+  const stalePlan = makePlan()
+  const currentPlan = makePlan()
+  const staleTitle = stalePlan.tasks[0]!.title
+  const currentTitle = 'Актуальная задача'
+  currentPlan.tasks[0] = { ...currentPlan.tasks[0]!, title: currentTitle }
+  currentPlan.today = [currentPlan.tasks[0]!]
+
+  const staleApi = createApi(stalePlan)
+  let staleSignal: AbortSignal | undefined
+  let resolveStale!: (plan: Plan) => void
+  const getStalePlan = jest.fn<PlanApi['getPlan']>()
+  getStalePlan.mockImplementation((signal) => {
+    staleSignal = signal
+    return new Promise<Plan>((resolve) => {
+      resolveStale = resolve
+    })
+  })
+  staleApi.getPlan = getStalePlan
+  const currentApi = createApi(currentPlan)
+  const rendered = await renderApp(staleApi)
+
+  try {
+    await rendered.rerender(currentApi)
+    expect(staleSignal?.aborted).toBe(true)
+    expect(rendered.host.textContent).toContain(currentTitle)
+
+    await act(async () => resolveStale(stalePlan))
+
+    expect(rendered.host.textContent).toContain(currentTitle)
+    expect(rendered.host.textContent).not.toContain(staleTitle)
   } finally {
     rendered.cleanup()
   }
@@ -301,6 +382,86 @@ test('opens a saved topic without generating questions when no current level has
     await act(async () => button?.click())
     expect(startPractice).not.toHaveBeenCalled()
     expect(openTrainer).toHaveBeenCalledWith({ topic: task.topic })
+  } finally {
+    rendered.cleanup()
+  }
+})
+
+test('shows a retryable message when the practice provider is unavailable', async () => {
+  const plan = makePlan()
+  const task = { ...plan.tasks[0]!, from_review: true }
+  const api = createApi({
+    ...plan,
+    tasks: [task, plan.tasks[1]!],
+    today: [task],
+  })
+  const startPractice = jest.fn<NonNullable<PlanApi['startPractice']>>()
+  startPractice.mockRejectedValueOnce(
+    new ApiError(503, 'Provider unavailable.'),
+  )
+  startPractice.mockResolvedValueOnce({ id: 22 })
+  api.startPractice = startPractice
+  const openTrainer = jest.fn()
+  const rendered = await renderApp(api, openTrainer)
+
+  try {
+    const button = rendered.host.querySelector<HTMLButtonElement>(
+      'button[aria-label^="Запустить тренажёр"]',
+    )
+    expect(button).not.toBeNull()
+
+    await act(async () => button?.click())
+
+    expect(rendered.host.querySelector('[role="alert"]')?.textContent).toBe(
+      'AI не смог подготовить вопросы. Попробуй запустить тренажёр ещё раз.',
+    )
+    expect(button?.disabled).toBe(false)
+
+    await act(async () => button?.click())
+
+    expect(openTrainer).toHaveBeenCalledWith({
+      topic: task.topic,
+      difficulty: 'junior',
+      sessionId: 22,
+    })
+  } finally {
+    rendered.cleanup()
+  }
+})
+
+test('cancels a pending practice launch and does not navigate after unmount', async () => {
+  const plan = makePlan()
+  const task = { ...plan.tasks[0]!, from_review: true }
+  const api = createApi({
+    ...plan,
+    tasks: [task, plan.tasks[1]!],
+    today: [task],
+  })
+  const startPractice = jest.fn<NonNullable<PlanApi['startPractice']>>()
+  let requestSignal: AbortSignal | undefined
+  let resolvePractice!: (session: { id: number }) => void
+  startPractice.mockImplementation((_settings, signal) => {
+    requestSignal = signal
+    return new Promise((resolve) => {
+      resolvePractice = resolve
+    })
+  })
+  api.startPractice = startPractice
+  const openTrainer = jest.fn()
+  const rendered = await renderApp(api, openTrainer)
+
+  try {
+    const button = rendered.host.querySelector<HTMLButtonElement>(
+      'button[aria-label^="Запустить тренажёр"]',
+    )
+    await act(async () => button?.click())
+    expect(requestSignal?.aborted).toBe(false)
+
+    rendered.cleanup()
+    expect(requestSignal?.aborted).toBe(true)
+
+    await act(async () => resolvePractice({ id: 23 }))
+    expect(openTrainer).not.toHaveBeenCalled()
   } finally {
     rendered.cleanup()
   }
@@ -338,6 +499,101 @@ test('shows a configuration error when the server has no plan route', async () =
   }
 })
 
+test.each([
+  { minutes: 4, accepted: false },
+  { minutes: 5, accepted: true },
+  { minutes: 480, accepted: true },
+  { minutes: 481, accepted: false },
+])(
+  'daily study time of $minutes minutes is $accepted by the goal form',
+  async ({ minutes, accepted }) => {
+    const plan = makePlan()
+    const api = createApi(plan)
+    const rendered = await renderApp(api)
+
+    try {
+      const editButton = [...rendered.host.querySelectorAll('button')].find(
+        (button) => button.textContent?.includes('Изменить цель'),
+      )
+      await act(async () => editButton?.click())
+
+      const dateInput =
+        rendered.host.querySelector<HTMLInputElement>('#interview-date')
+      const minutesInput =
+        rendered.host.querySelector<HTMLInputElement>('#daily-minutes')
+      expect(dateInput).not.toBeNull()
+      expect(minutesInput).not.toBeNull()
+      await setInputValue(dateInput!, addDays(5))
+      await setInputValue(minutesInput!, String(minutes))
+      await submitGoal(rendered.host)
+
+      if (accepted) {
+        expect(api.saveGoal).toHaveBeenCalledWith(
+          expect.objectContaining({ daily_minutes: minutes }),
+        )
+        expect(rendered.host.querySelector('[role="alert"]')).toBeNull()
+      } else {
+        expect(api.saveGoal).not.toHaveBeenCalled()
+        expect(rendered.host.querySelector('[role="alert"]')).not.toBeNull()
+      }
+    } finally {
+      rendered.cleanup()
+    }
+  },
+)
+
+test('rejects an interview date that is today even when the form is submitted', async () => {
+  const api = createApi(makePlan())
+  const rendered = await renderApp(api)
+
+  try {
+    const editButton = [...rendered.host.querySelectorAll('button')].find(
+      (button) => button.textContent?.includes('Изменить цель'),
+    )
+    await act(async () => editButton?.click())
+
+    const dateInput =
+      rendered.host.querySelector<HTMLInputElement>('#interview-date')
+    expect(dateInput).not.toBeNull()
+    await setInputValue(dateInput!, localDate(new Date()))
+    await submitGoal(rendered.host)
+
+    expect(api.saveGoal).not.toHaveBeenCalled()
+    expect(rendered.host.querySelector('[role="alert"]')?.textContent).toBe(
+      'Выбери дату собеседования не раньше завтрашнего дня.',
+    )
+  } finally {
+    rendered.cleanup()
+  }
+})
+
+test('raising the current level also raises the target instead of creating an invalid goal', async () => {
+  const api = createApi(makePlan())
+  const rendered = await renderApp(api)
+
+  try {
+    const editButton = [...rendered.host.querySelectorAll('button')].find(
+      (button) => button.textContent?.includes('Изменить цель'),
+    )
+    await act(async () => editButton?.click())
+
+    const currentLevel =
+      rendered.host.querySelector<HTMLSelectElement>('#current-level')
+    const targetLevel =
+      rendered.host.querySelector<HTMLSelectElement>('#target-level')
+    expect(currentLevel).not.toBeNull()
+    expect(targetLevel).not.toBeNull()
+    await setSelectValue(currentLevel!, 'senior')
+
+    expect(targetLevel?.value).toBe('senior')
+    expect(
+      [...(targetLevel?.options ?? [])].map((option) => option.value),
+    ).toEqual(['senior'])
+  } finally {
+    rendered.cleanup()
+  }
+})
+
 test('saves a valid goal and returns to the generated plan', async () => {
   const plan = makePlan()
   const api = createApi(plan)
@@ -352,24 +608,9 @@ test('saves a valid goal and returns to the generated plan', async () => {
   try {
     const dateInput =
       rendered.host.querySelector<HTMLInputElement>('#interview-date')
-    const setValue = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      'value',
-    )?.set
-    if (!dateInput || !setValue)
-      throw new Error('Interview date input missing.')
-
-    await act(async () => {
-      setValue.call(dateInput, addDays(5))
-      dateInput.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await act(async () => {
-      rendered.host
-        .querySelector('form')
-        ?.dispatchEvent(
-          new Event('submit', { bubbles: true, cancelable: true }),
-        )
-    })
+    if (!dateInput) throw new Error('Interview date input missing.')
+    await setInputValue(dateInput, addDays(5))
+    await submitGoal(rendered.host)
 
     expect(api.saveGoal).toHaveBeenCalledWith({
       role: 'frontend',
@@ -402,24 +643,9 @@ test('does not dispatch progress when saving a goal fails', async () => {
   try {
     const dateInput =
       rendered.host.querySelector<HTMLInputElement>('#interview-date')
-    const setValue = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      'value',
-    )?.set
-    if (!dateInput || !setValue)
-      throw new Error('Interview date input missing.')
-
-    await act(async () => {
-      setValue.call(dateInput, addDays(5))
-      dateInput.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await act(async () => {
-      rendered.host
-        .querySelector('form')
-        ?.dispatchEvent(
-          new Event('submit', { bubbles: true, cancelable: true }),
-        )
-    })
+    if (!dateInput) throw new Error('Interview date input missing.')
+    await setInputValue(dateInput, addDays(5))
+    await submitGoal(rendered.host)
 
     expect(progressListener).not.toHaveBeenCalled()
     expect(rendered.host.querySelector('[role="alert"]')?.textContent).toBe(

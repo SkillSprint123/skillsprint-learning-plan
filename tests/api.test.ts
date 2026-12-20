@@ -196,3 +196,31 @@ test('HTTP error responses preserve the server message', async () => {
     create.mockRestore()
   }
 })
+
+test('rejects a successful API response that is missing required plan data', async () => {
+  const http = axios.create({
+    adapter: async (config) => ({
+      config,
+      data: {
+        goal: null,
+        topics: [],
+        tasks: [],
+        today: [],
+        total_tasks: 0,
+        completed_tasks: 0,
+      },
+      headers: new AxiosHeaders(),
+      status: 200,
+      statusText: 'OK',
+    }),
+  })
+  const create = jest.spyOn(axios, 'create').mockReturnValue(http)
+
+  try {
+    await expect(createPlanApi('/api').getPlan()).rejects.toMatchObject({
+      name: 'ZodError',
+    })
+  } finally {
+    create.mockRestore()
+  }
+})
